@@ -1,0 +1,28 @@
+# Copie para config.toml e ajuste.
+
+intervalo = 30           # segundos entre verificações
+timeout = 5              # segundos até desistir de uma resposta
+falhas_para_alerta = 3   # falhas seguidas até abrir um incidente
+dias_historico = 30      # verificações mais antigas são apagadas
+banco = "sentinela.db"
+
+# Aviso quando um serviço cai ou volta (formato aceito pelo Discord).
+# Prefira a variável de ambiente SENTINELA_WEBHOOK: o endereço é um segredo.
+# webhook = "https://..."
+
+[[servico]]
+nome = "Site"
+url = "https://example.com"
+contem = "Example Domain"   # opcional: texto que deve aparecer na página
+
+[[servico]]
+nome = "API do GitHub"
+url = "https://api.github.com"
+status = 200                # opcional: 200 é o padrão
+intervalo = 120             # opcional: sobrescreve o intervalo geral
+
+[[servico]]
+nome = "DNS do Google"
+tipo = "tcp"
+host = "8.8.8.8"
+porta = 53

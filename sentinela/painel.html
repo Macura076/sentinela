@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sentinela</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: #f5f5f4; --surface: #ffffff; --line: #e2e2e0;
+  --text: #191919; --muted: #666666; --series: #257de0;
+  --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --page: #101010; --surface: #191919; --line: #333333;
+          --text: #efefef; --muted: #9c9c9c; --series: #338ced; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text);
+       font: 15px/1.45 system-ui, sans-serif; }
+main { max-width: 1040px; margin: 0 auto; padding: 32px 20px 48px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin-bottom: 24px; }
+h1 { font-size: 22px; margin: 0; }
+h2 { font-size: 17px; margin: 36px 0 12px; }
+h3 { font-size: 16px; margin: 0; overflow-wrap: anywhere; }
+.muted { color: var(--muted); font-size: 13px; }
+#updated { margin-left: auto; }
+#services { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px; min-width: 0; }
+.top { display: flex; justify-content: space-between; gap: 12px; }
+.target { overflow-wrap: anywhere; }
+.state { white-space: nowrap; font-weight: 600; font-size: 14px; }
+.state i { font-style: normal; margin-right: 6px; }
+.no_ar i { color: var(--good); } .instavel i { color: var(--warning); }
+.fora i { color: var(--critical); } .aguardando i { color: var(--muted); }
+dl { display: flex; gap: 32px; margin: 14px 0; }
+dt { color: var(--muted); font-size: 13px; }
+dd { margin: 0; font-size: 20px; font-weight: 600; }
+.plot { position: relative; }
+svg { display: block; width: 100%; height: 72px; overflow: visible; }
+.grid { stroke: var(--line); }
+.lat { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.fail { stroke: var(--critical); stroke-width: 3; }
+.cursor { stroke: var(--muted); }
+.grid, .lat, .fail, .cursor { vector-effect: non-scaling-stroke; }
+.tip { position: absolute; bottom: calc(100% + 4px); transform: translateX(-50%); pointer-events: none;
+       background: var(--text); color: var(--surface); border-radius: 6px; padding: 4px 8px;
+       font-size: 12px; width: max-content; max-width: 220px; }
+details { margin-top: 10px; font-size: 13px; }
+summary { cursor: pointer; color: var(--muted); }
+.scroll { overflow: auto; max-height: 220px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { text-align: left; font-weight: 500; color: var(--muted); font-size: 13px; }
+th, td { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+[hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Sentinela</h1>
+    <span id="overall" role="status"></span>
+    <span id="updated" class="muted"></span>
+  </header>
+  <section id="services" aria-label="Serviços"></section>
+  <h2>Incidentes recentes</h2>
+  <p id="no-incidents" class="muted">Nenhum incidente registrado.</p>
+  <div class="scroll" style="max-height:none"><table id="incidents" hidden>
+    <thead><tr><th>Serviço</th><th>Início</th><th>Duração</th><th>Motivo</th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+</main>
+
+<template id="card">
+  <article class="card">
+    <div class="top">
+      <div><h3></h3><div class="target muted"></div></div>
+      <div class="state"><i aria-hidden="true"></i><span></span></div>
+    </div>
+    <dl>
+      <div><dt>Disponível (24 h)</dt><dd class="uptime"></dd></div>
+      <div><dt>Latência p95 (24 h)</dt><dd class="p95"></dd></div>
+    </dl>
+    <div class="plot">
+      <svg viewBox="0 0 100 72" preserveAspectRatio="none" role="img"></svg>
+      <div class="tip" hidden></div>
+    </div>
+    <div class="caption muted"></div>
+    <details><summary>Ver em tabela</summary><div class="scroll"><table>
+      <thead><tr><th>Horário</th><th>Latência</th><th>Resultado</th></tr></thead><tbody></tbody>
+    </table></div></details>
+  </article>
+</template>
+
+<script>
+"use strict";
+const $ = (s, root = document) => root.querySelector(s);
+const STATES = {
+  no_ar: ["●", "No ar"], instavel: ["▲", "Instável"],
+  fora: ["✕", "Fora do ar"], aguardando: ["○", "Aguardando"],
+};
+const num = (v, digits = 0) => v.toLocaleString("pt-BR", { maximumFractionDigits: digits });
+const ms = v => v < 10 ? `${num(v, 1)} ms` : `${num(v)} ms`;
+const clock = t => new Date(t * 1000).toLocaleTimeString("pt-BR");
+const dateTime = t => new Date(t * 1000).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "medium" });
+
+function duration(s) {
+  if (s < 60) return `${Math.round(s)} s`;
+  if (s < 3600) return `${Math.floor(s / 60)} min`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min`;
+  return `${Math.floor(s / 86400)} d ${Math.floor(s % 86400 / 3600)} h`;
+}
+
+function fillTable(tbody, rows) {
+  tbody.replaceChildren(...rows.map(cells => {
+    const tr = document.createElement("tr");
+    for (const text of cells) tr.insertCell().textContent = text;
+    return tr;
+  }));
+}
+
+function svg(tag, attrs) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  return el;
+}
+
+const cards = new Map();
+
+function createCard(name) {
+  const el = $("#card").content.firstElementChild.cloneNode(true);
+  const card = { el, history: [], hover: null };
+  $("h3", el).textContent = name;
+  const plot = $(".plot", el);
+  plot.addEventListener("pointermove", e => {
+    const box = plot.getBoundingClientRect();
+    card.hover = (e.clientX - box.left) / box.width;
+    drawHover(card);
+  });
+  plot.addEventListener("pointerleave", () => { card.hover = null; drawHover(card); });
+  $("#services").append(el);
+  cards.set(name, card);
+  return card;
+}
+
+const xOf = (i, n) => n > 1 ? 100 * i / (n - 1) : 50;
+
+function drawChart(card) {
+  const root = $("svg", card.el), h = card.history, n = h.length;
+  const good = h.filter(c => c.ok).map(c => c.ms);
+  const max = Math.max(1, ...good);
+  const y = c => 68 - 62 * c.ms / max;
+  const parts = [svg("line", { class: "grid", x1: 0, x2: 100, y1: 71, y2: 71 })];
+  let path = "", pen = false;
+  h.forEach((c, i) => {
+    const x = xOf(i, n);
+    if (c.ok) {
+      // "l 0 0" faz um ponto isolado aparecer
+      path += pen ? `L${x} ${y(c)}` : `M${x} ${y(c)}l0 0`;
+    } else {
+      parts.push(svg("line", { class: "fail", x1: x, x2: x, y1: 59, y2: 71 }));
+    }
+    pen = c.ok;
+  });
+  if (path) parts.push(svg("path", { class: "lat", d: path }));
+  root.replaceChildren(...parts);
+
+  const fails = h.filter(c => !c.ok).length;
+  const text = !n ? "Sem dados ainda" :
+    `Últimas ${n} verificações` +
+    (good.length ? ` · pico de ${ms(Math.max(...good))}` : "") +
+    (fails ? ` · ${fails} ${fails > 1 ? "falhas" : "falha"} (traços na base)` : "");
+  $(".caption", card.el).textContent = text;
+  root.setAttribute("aria-label", text);
+}
+
+function drawHover(card) {
+  const tip = $(".tip", card.el), root = $("svg", card.el), n = card.history.length;
+  $(".cursor", root)?.remove();
+  tip.hidden = card.hover === null || !n;
+  if (tip.hidden) return;
+  const i = Math.max(0, Math.min(n - 1, Math.round(card.hover * (n - 1))));
+  const c = card.history[i], x = xOf(i, n);
+  root.append(svg("line", { class: "cursor", x1: x, x2: x, y1: 0, y2: 71 }));
+  tip.textContent = `${clock(c.at)} · ${c.ok ? ms(c.ms) : c.detail}`;
+  tip.style.left = `${Math.max(18, Math.min(82, x))}%`;
+}
+
+function render(data) {
+  for (const s of data.services) {
+    const card = cards.get(s.name) ?? createCard(s.name);
+    card.history = s.history;
+    $(".target", card.el).textContent = s.target;
+    const state = $(".state", card.el);
+    state.className = `state ${s.state}`;
+    [state.children[0].textContent, state.children[1].textContent] = STATES[s.state];
+    // trunca: 99,996% não pode virar "100%"
+    $(".uptime", card.el).textContent = s.uptime === null ? "–" : `${num(Math.floor(s.uptime * 100) / 100, 2)}%`;
+    $(".p95", card.el).textContent = s.p95 === null ? "–" : ms(s.p95);
+    drawChart(card);
+    drawHover(card);
+    fillTable($("tbody", card.el), s.history.toReversed().map(c =>
+      [clock(c.at), c.ok ? ms(c.ms) : "–", c.detail]));
+  }
+  const count = state => data.services.filter(s => s.state === state).length;
+  const down = count("fora"), shaky = count("instavel"), waiting = count("aguardando");
+  const overall = down ? `${down} fora do ar` : shaky ? `${shaky} com instabilidade` :
+    waiting ? "Aguardando as primeiras verificações" : "Tudo no ar";
+  if ($("#overall").textContent !== overall) $("#overall").textContent = overall;
+
+  $("#incidents").hidden = !data.incidents.length;
+  $("#no-incidents").hidden = !!data.incidents.length;
+  fillTable($("#incidents tbody"), data.incidents.map(i => [
+    i.service, dateTime(i.started),
+    i.ended === null ? `${duration(data.now - i.started)} (em andamento)` : duration(i.ended - i.started),
+    i.reason,
+  ]));
+  $("#updated").textContent = `Atualizado às ${clock(data.now)}`;
+}
+
+async function refresh() {
+  try {
+    const response = await fetch("/api/status", { signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error(response.status);
+    render(await response.json());
+  } catch (error) {
+    console.error(error);
+    $("#overall").textContent = "Sem contato com o Sentinela: dados desatualizados";
+  }
+  setTimeout(refresh, 3000);
+}
+refresh();
+</script>
+</body>
+</html>
